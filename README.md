@@ -1,0 +1,2 @@
+# Foto-kita-blurr
+Camera
