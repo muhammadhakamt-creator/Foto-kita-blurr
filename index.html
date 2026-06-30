@@ -1,0 +1,391 @@
+```html
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kamera Estetik - Tren Blur ✌️</title>
+    <!-- Tailwind CSS untuk Styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons untuk Icon Premium -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- MediaPipe Hands CDN untuk Deteksi Tangan -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* Animasi Transisi Halus untuk Efek Blur */
+        .blur-transition {
+            transition: filter 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        /* Sembunyikan Scrollbar */
+        ::-webkit-scrollbar {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-black text-white h-screen overflow-hidden flex flex-col justify-between select-none font-sans">
+
+    <!-- Kontainer Kamera Utama (Full Screen) -->
+    <div class="relative w-full h-full flex items-center justify-center bg-zinc-950">
+        
+        <!-- Video Feed -->
+        <video id="webcam" autoplay playsinline muted class="absolute w-full h-full object-cover scale-x-[-1] blur-transition"></video>
+        
+        <!-- Canvas Tersembunyi untuk Pemrosesan Deteksi MediaPipe (tidak mengganggu UI) -->
+        <canvas id="helper-canvas" class="hidden"></canvas>
+
+        <!-- Overlay Indikator Gestur (Sangat Minimalis di Atas) -->
+        <div class="absolute top-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none">
+            <div id="status-badge" class="px-4 py-2 rounded-full bg-black/40 backdrop-blur-md border border-white/10 text-sm font-medium tracking-wide flex items-center gap-2 transition-all duration-300 opacity-80">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 animate-ping"></span>
+                <span id="status-text">Mempersiapkan Kamera...</span>
+            </div>
+        </div>
+
+        <!-- Efek Vignette untuk Kesan Sinematik -->
+        <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/30 pointer-events-none z-10"></div>
+
+        <!-- Kontrol Kamera Utama (Floating di Bawah, Desain Transparan) -->
+        <div class="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 w-11/12 max-w-md flex flex-col gap-4 items-center">
+            
+            <!-- Slider Pengaturan Intensitas Blur (Bisa di-hide/show oleh user agar layar benar-benar clear) -->
+            <div id="blur-adjuster" class="w-full bg-black/50 backdrop-blur-lg rounded-2xl p-4 border border-white/10 transition-all duration-300 transform translate-y-0 opacity-100">
+                <div class="flex justify-between text-xs text-zinc-400 mb-2">
+                    <span>Intensitas Blur (✌️)</span>
+                    <span id="blur-val-display">8px</span>
+                </div>
+                <input type="range" id="blur-slider" min="2" max="25" value="8" class="w-full h-1 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-white">
+            </div>
+
+            <!-- Tombol Aksi Utama -->
+            <div class="flex items-center justify-between w-full px-4">
+                
+                <!-- Tombol toggle kontrol blur (untuk bikin layar se-clear mungkin) -->
+                <button id="toggle-panel-btn" class="p-3.5 rounded-full bg-black/40 backdrop-blur-md border border-white/10 hover:bg-white/10 active:scale-95 transition-all text-white" title="Sembunyikan Pengaturan">
+                    <i data-lucide="sliders-horizontal" class="w-5 h-5"></i>
+                </button>
+
+                <!-- Tombol Ambil Foto (Shutter) -->
+                <button id="shutter-btn" class="w-20 h-20 rounded-full bg-white p-1 hover:scale-105 active:scale-90 transition-all duration-200 shadow-2xl flex items-center justify-center">
+                    <div class="w-full h-full rounded-full border-4 border-black/10 bg-white flex items-center justify-center">
+                        <i data-lucide="camera" class="w-8 h-8 text-black"></i>
+                    </div>
+                </button>
+
+                <!-- Tombol Ganti Kamera (Kamera Depan/Belakang - Sangat berguna untuk HP) -->
+                <button id="flip-camera-btn" class="p-3.5 rounded-full bg-black/40 backdrop-blur-md border border-white/10 hover:bg-white/10 active:scale-95 transition-all text-white">
+                    <i data-lucide="switch-camera" class="w-5 h-5"></i>
+                </button>
+
+            </div>
+
+            <!-- Tombol Pintasan Manual Blur (Bagi yang kesulitan melakukan gestur di tempat redup) -->
+            <button id="manual-blur-btn" class="px-4 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/5 hover:bg-white/20 text-[11px] text-zinc-300 active:scale-95 transition-all">
+                Simulasi Blur Manual (Toggle)
+            </button>
+        </div>
+    </div>
+
+    <!-- Modal Hasil Foto (Preview Pop-up setelah capture) -->
+    <div id="preview-modal" class="fixed inset-0 bg-black/95 z-50 flex-col items-center justify-center p-4 hidden">
+        <div class="relative max-w-md w-full bg-zinc-900 rounded-3xl overflow-hidden border border-white/10 shadow-2xl flex flex-col">
+            <!-- Header Modal -->
+            <div class="flex items-center justify-between p-4 border-b border-white/5">
+                <h3 class="text-sm font-semibold tracking-wide">HASIL FOTO BLUR KAMU</h3>
+                <button id="close-preview-btn" class="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition-colors">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <!-- Area Gambar -->
+            <div class="relative flex-1 aspect-[3/4] bg-black">
+                <img id="preview-image" src="" class="w-full h-full object-cover" alt="Hasil Foto">
+            </div>
+
+            <!-- Footer / Tombol Unduh & Bagikan -->
+            <div class="p-4 flex gap-3">
+                <button id="retake-btn" class="flex-1 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 font-medium text-sm transition-all text-center">
+                    Foto Ulang
+                </button>
+                <a id="download-link" href="#" download="trend-blur-photo.png" class="flex-1 py-3 rounded-xl bg-white hover:bg-zinc-100 text-black active:scale-95 font-semibold text-sm transition-all text-center flex items-center justify-center gap-2">
+                    <i data-lucide="download" class="w-4 h-4"></i> Simpan Galeri
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Canvas Tersembunyi untuk Memproses Hasil Capture dengan Efek Blur -->
+    <canvas id="capture-canvas" class="hidden"></canvas>
+
+    <script>
+        // Inisialisasi Ikon Lucide
+        lucide.createIcons();
+
+        // Elemen DOM
+        const videoElement = document.getElementById('webcam');
+        const helperCanvas = document.getElementById('helper-canvas');
+        const captureCanvas = document.getElementById('capture-canvas');
+        const ctxHelper = helperCanvas.getContext('2d');
+        const shutterBtn = document.getElementById('shutter-btn');
+        const flipCameraBtn = document.getElementById('flip-camera-btn');
+        const blurSlider = document.getElementById('blur-slider');
+        const blurValDisplay = document.getElementById('blur-val-display');
+        const statusBadge = document.getElementById('status-badge');
+        const statusText = document.getElementById('status-text');
+        const togglePanelBtn = document.getElementById('toggle-panel-btn');
+        const blurAdjusterPanel = document.getElementById('blur-adjuster');
+        const manualBlurBtn = document.getElementById('manual-blur-btn');
+
+        // Modal Preview Elemen
+        const previewModal = document.getElementById('preview-modal');
+        const previewImage = document.getElementById('preview-image');
+        const closePreviewBtn = document.getElementById('close-preview-btn');
+        const retakeBtn = document.getElementById('retake-btn');
+        const downloadLink = document.getElementById('download-link');
+
+        // State Aplikasi
+        let currentFacingMode = 'user'; // default kamera depan
+        let isBlurActive = false;
+        let isManualBlur = false;
+        let blurAmount = parseInt(blurSlider.value);
+        let cameraActiveInstance = null;
+        let stream = null;
+
+        // Suara Shutter Buatan (Menggunakan Web Audio API agar tidak butuh file eksternal)
+        function playShutterSound() {
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.15);
+            
+            gain.gain.setValueAtTime(0.8, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.15);
+        }
+
+        // Mulai Aliran Kamera
+        async function startCamera() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+
+            statusText.innerText = "Membuka Kamera...";
+            statusBadge.classList.remove('bg-green-500/20', 'border-green-500/30');
+            statusBadge.classList.add('bg-black/40');
+
+            try {
+                const constraints = {
+                    video: {
+                        facingMode: currentFacingMode,
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                };
+                
+                stream = await navigator.mediaDevices.getUserMedia(constraints);
+                videoElement.srcObject = stream;
+                
+                // Menyesuaikan arah pencerminan kamera (depan dicermin, belakang tidak)
+                if (currentFacingMode === 'user') {
+                    videoElement.style.transform = 'scaleX(-1)';
+                } else {
+                    videoElement.style.transform = 'scaleX(1)';
+                }
+
+                videoElement.onloadedmetadata = () => {
+                    statusText.innerText = "Tunjukkan 2 Jari ✌️ untuk Blur";
+                    statusBadge.classList.add('bg-green-500/20', 'border-green-500/30');
+                    initMediaPipe();
+                };
+
+            } catch (err) {
+                console.error("Gagal mengakses kamera:", err);
+                statusText.innerText = "Akses Kamera Ditolak / Tidak Tersedia";
+                statusBadge.classList.add('bg-red-500/20', 'border-red-500/30');
+            }
+        }
+
+        // Deteksi Gestur Damai (Peace / 2 Jari)
+        function checkPeaceSign(landmarks) {
+            // Landmark ID sesuai dokumentasi MediaPipe:
+            // Ibu jari: 4, Telunjuk: 8, Tengah: 12, Manis: 16, Kelingking: 20
+            // Sendi dasar: Telunjuk (5), Tengah (9), Manis (13), Kelingking (17)
+
+            // Menggunakan koordinat Y (di MediaPipe Y makin ke bawah makin besar nilainya)
+            const isIndexExtended = landmarks[8].y < landmarks[6].y;
+            const isMiddleExtended = landmarks[12].y < landmarks[10].y;
+            const isRingFolded = landmarks[16].y > landmarks[14].y;
+            const isPinkyFolded = landmarks[20].y > landmarks[18].y;
+
+            // Jika telunjuk dan jari tengah berdiri, sedangkan jari manis dan kelingking ditekuk
+            return isIndexExtended && isMiddleExtended && isRingFolded && isPinkyFolded;
+        }
+
+        // Inisialisasi MediaPipe Hands
+        let hands = null;
+        function initMediaPipe() {
+            if (hands) return; // Cegah inisialisasi ganda
+
+            hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults((results) => {
+                let peaceDetected = false;
+
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    if (checkPeaceSign(landmarks)) {
+                        peaceDetected = true;
+                    }
+                }
+
+                // Terapkan Efek Blur jika terdeteksi ✌️ atau jika mode manual diaktifkan
+                if (peaceDetected || isManualBlur) {
+                    applyBlurEffect(true);
+                } else {
+                    applyBlurEffect(false);
+                }
+            });
+
+            // Loop pemrosesan frame kamera untuk MediaPipe
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({ image: videoElement });
+                },
+                width: 640,
+                height: 480
+            });
+            camera.start();
+        }
+
+        // Fungsi Terapkan Blur
+        function applyBlurEffect(activate) {
+            isBlurActive = activate;
+            if (activate) {
+                videoElement.style.filter = `blur(${blurAmount}px)`;
+                statusText.innerText = "✌️ Blur Aktif!";
+                statusBadge.classList.remove('bg-green-500/20', 'border-green-500/30', 'bg-black/40');
+                statusBadge.classList.add('bg-yellow-500/30', 'border-yellow-500/40');
+            } else {
+                videoElement.style.filter = 'none';
+                statusText.innerText = "Tunjukkan 2 Jari ✌️ untuk Blur";
+                statusBadge.classList.remove('bg-yellow-500/30', 'border-yellow-500/40');
+                statusBadge.classList.add('bg-green-500/20', 'border-green-500/30');
+            }
+        }
+
+        // Handler Slider Intensitas Blur
+        blurSlider.addEventListener('input', (e) => {
+            blurAmount = parseInt(e.target.value);
+            blurValDisplay.innerText = `${blurAmount}px`;
+            if (isBlurActive) {
+                videoElement.style.filter = `blur(${blurAmount}px)`;
+            }
+        });
+
+        // Toggle Tampilan Panel Kontrol Slider (Biar makin bersih/clear)
+        let isPanelVisible = true;
+        togglePanelBtn.addEventListener('click', () => {
+            isPanelVisible = !isPanelVisible;
+            if (isPanelVisible) {
+                blurAdjusterPanel.classList.remove('translate-y-8', 'opacity-0', 'pointer-events-none');
+                togglePanelBtn.innerHTML = '<i data-lucide="sliders-horizontal" class="w-5 h-5"></i>';
+            } else {
+                blurAdjusterPanel.classList.add('translate-y-8', 'opacity-0', 'pointer-events-none');
+                togglePanelBtn.innerHTML = '<i data-lucide="eye-off" class="w-5 h-5"></i>';
+            }
+            lucide.createIcons();
+        });
+
+        // Switch Kamera Depan/Belakang
+        flipCameraBtn.addEventListener('click', () => {
+            currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+            startCamera();
+        });
+
+        // Simulasi Manual Blur (Klik tombol jika repot pakai gestur)
+        manualBlurBtn.addEventListener('click', () => {
+            isManualBlur = !isManualBlur;
+            if (isManualBlur) {
+                manualBlurBtn.innerText = "Kembalikan Normal";
+                manualBlurBtn.classList.add('bg-yellow-500/20', 'text-yellow-300');
+            } else {
+                manualBlurBtn.innerText = "Simulasi Blur Manual (Toggle)";
+                manualBlurBtn.classList.remove('bg-yellow-500/20', 'text-yellow-300');
+            }
+        });
+
+        // Aksi Mengambil Foto (Shutter)
+        shutterBtn.addEventListener('click', () => {
+            playShutterSound();
+
+            // Atur ukuran canvas hasil capture sesuai resolusi aktual video
+            captureCanvas.width = videoElement.videoWidth;
+            captureCanvas.height = videoElement.videoHeight;
+            const ctx = captureCanvas.getContext('2d');
+
+            // Lakukan mirroring jika menggunakan kamera depan
+            if (currentFacingMode === 'user') {
+                ctx.translate(captureCanvas.width, 0);
+                ctx.scale(-1, 1);
+            }
+
+            // Terapkan filter blur pada canvas jika mode blur sedang aktif
+            if (isBlurActive) {
+                ctx.filter = `blur(${blurAmount}px)`;
+            } else {
+                ctx.filter = 'none';
+            }
+
+            // Gambar frame video ke canvas
+            ctx.drawImage(videoElement, 0, 0, captureCanvas.width, captureCanvas.height);
+
+            // Ekspor gambar sebagai format DataURL PNG
+            const dataUrl = captureCanvas.toDataURL('image/png');
+            
+            // Tampilkan Modal Hasil Capture
+            previewImage.src = dataUrl;
+            downloadLink.href = dataUrl;
+            previewModal.classList.remove('hidden');
+            previewModal.classList.add('flex');
+        });
+
+        // Tutup Modal Hasil Foto
+        closePreviewBtn.addEventListener('click', () => {
+            previewModal.classList.add('hidden');
+            previewModal.classList.remove('flex');
+        });
+        
+        retakeBtn.addEventListener('click', () => {
+            previewModal.classList.add('hidden');
+            previewModal.classList.remove('flex');
+        });
+
+        // Jalankan Kamera saat Window Selesai Dimuat
+        window.onload = () => {
+            startCamera();
+        };
+    </script>
+</body>
+</html>
+
+```
